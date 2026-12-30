@@ -58,6 +58,7 @@ fun CalculatorScreen(
     var useDegrees by remember { mutableStateOf(true) }
     var inverseTrig by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var isCheckingPin by remember { mutableStateOf(false) }
     val history = remember { mutableStateListOf<CalcHistoryItem>() }
 
     val haptic = LocalHapticFeedback.current
@@ -158,9 +159,15 @@ fun CalculatorScreen(
 
         // Check PIN quietly off-main-thread only if pure >=4-digit integer
         if (snapshot.length >= 4 && snapshot.all { it in '0'..'9' }) {
+            if (isCheckingPin) return
+            isCheckingPin = true
             scope.launch {
-                val pinResult = withContext(Dispatchers.Default) {
-                    onCheckPinOnEquals(snapshot)
+                val pinResult = try {
+                    withContext(Dispatchers.Default) {
+                        onCheckPinOnEquals(snapshot)
+                    }
+                } finally {
+                    isCheckingPin = false
                 }
                 when (pinResult) {
                     PinCheckResult.UnlockedFirstSetup -> {

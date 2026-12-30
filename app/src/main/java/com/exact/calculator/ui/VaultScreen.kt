@@ -62,9 +62,18 @@ fun VaultScreen(
     var selectedFormat by remember { mutableStateOf(repository.getDefaultFormat()) }
     var plainInput by remember { mutableStateOf("") }
     var encryptedOutput by remember { mutableStateOf("") }
+    var cachedWireBytes by remember { mutableStateOf<ByteArray?>(null) }
     var cipherInput by remember { mutableStateOf("") }
+    var lastDecryptedCipher by remember { mutableStateOf("") }
     var decryptedResult by remember { mutableStateOf<DecryptedMessageResult?>(null) }
     var decryptError by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cachedWireBytes?.fill(0)
+            cachedWireBytes = null
+        }
+    }
 
     // Security settings dialogs
     var showChangePinDialog by remember { mutableStateOf(false) }
@@ -81,14 +90,12 @@ fun VaultScreen(
     }
 
     fun copyText(text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("sms", text))
+        copySensitiveToClipboard(context, "sms", text)
         showToast("در کلیپ‌بورد کپی شد")
     }
 
     fun clearClipboard() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        clearSystemClipboard(context)
         showToast("کلیپ‌بورد پاک شد")
     }
 
@@ -125,6 +132,7 @@ fun VaultScreen(
         )
     }
 
+    IncognitoKeyboardScope {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -296,7 +304,12 @@ fun VaultScreen(
                                         contacts.forEach { c ->
                                             FilterChip(
                                                 selected = c.id == selectedContact?.id,
-                                                onClick = { selectedContactId = c.id; encryptedOutput = "" },
+                                                onClick = {
+                                                    selectedContactId = c.id
+                                                    cachedWireBytes?.fill(0)
+                                                    cachedWireBytes = null
+                                                    encryptedOutput = ""
+                                                },
                                                 label = { Text(c.name) },
                                                 leadingIcon = {
                                                     Icon(Icons.Rounded.Person, null, modifier = Modifier.size(16.dp))
@@ -330,12 +343,16 @@ fun VaultScreen(
                                                 onClick = {
                                                     selectedFormat = fmt
                                                     repository.setDefaultFormat(fmt)
-                                                    if (plainInput.isNotBlank() && selectedContact != null) {
-                                                        encryptedOutput = repository.encryptForContact(
-                                                            selectedContact,
-                                                            plainInput.trim(),
-                                                            fmt
+                                                    val existingWire = cachedWireBytes
+                                                    if (existingWire != null) {
+                                                        encryptedOutput = TextCodec.encode(existingWire, fmt)
+                                                    } else if (plainInput.isNotBlank() && selectedContact != null) {
+                                                        val wire = repository.encryptRawForContact(
+                                                            selectedContact.id,
+                                                            plainInput.trim()
                                                         )
+                                                        cachedWireBytes = wire
+                                                        encryptedOutput = TextCodec.encode(wire, fmt)
                                                     }
                                                 },
                                                 label = { Text(fmt.labelFa) }
@@ -351,9 +368,14 @@ fun VaultScreen(
 
                                 OutlinedTextField(
                                     value = plainInput,
-                                    onValueChange = { plainInput = it },
+                                    onValueChange = {
+                                        plainInput = it
+                                        cachedWireBytes?.fill(0)
+                                        cachedWireBytes = null
+                                    },
                                     label = { Text("متن پیام شما") },
                                     placeholder = { Text("پیام محرمانه خود را بنویسید...") },
+                                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                     minLines = 3,
                                     maxLines = 6,
                                     modifier = Modifier.fillMaxWidth()
@@ -367,11 +389,13 @@ fun VaultScreen(
                                         enabled = plainInput.isNotBlank() && selectedContact != null,
                                         onClick = {
                                             selectedContact?.let { contact ->
-                                                encryptedOutput = repository.encryptForContact(
-                                                    contact,
-                                                    plainInput.trim(),
-                                                    selectedFormat
+                                                cachedWireBytes?.fill(0)
+                                                val wire = repository.encryptRawForContact(
+                                                    contact.id,
+                                                    plainInput.trim()
                                                 )
+                                                cachedWireBytes = wire
+                                                encryptedOutput = TextCodec.encode(wire, selectedFormat)
                                             }
                                         },
                                         modifier = Modifier.weight(1f).height(50.dp)
@@ -382,7 +406,12 @@ fun VaultScreen(
                                     }
                                     if (plainInput.isNotEmpty() || encryptedOutput.isNotEmpty()) {
                                         OutlinedButton(
-                                            onClick = { plainInput = ""; encryptedOutput = "" },
+                                            onClick = {
+                                                plainInput = ""
+                                                encryptedOutput = ""
+                                                cachedWireBytes?.fill(0)
+                                                cachedWireBytes = null
+                                            },
                                             modifier = Modifier.height(50.dp)
                                         ) {
                                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "پاک")
@@ -468,6 +497,7 @@ fun VaultScreen(
                                     value = cipherInput,
                                     onValueChange = { cipherInput = it; decryptError = null },
                                     label = { Text("پیامک رمزگذاری‌شده دریافتی") },
+                                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                     minLines = 4,
                                     maxLines = 7,
                                     trailingIcon = {
@@ -476,11 +506,17 @@ fun VaultScreen(
                                             if (pasted.isNotBlank()) {
                                                 cipherInput = pasted
                                                 decryptError = null
+                                                val norm = pasted.trim()
+                                                if (norm == lastDecryptedCipher && decryptedResult != null) {
+                                                    return@IconButton
+                                                }
                                                 val res = repository.decryptAuto(pasted, selectedContact?.id)
                                                 if (res != null) {
                                                     decryptedResult = res
+                                                    lastDecryptedCipher = norm
                                                 } else {
                                                     decryptedResult = null
+                                                    lastDecryptedCipher = ""
                                                     decryptError = "پیام قابل رمزگشایی نیست یا با هیچ مخاطب سینک‌شده‌ای تطابق ندارد."
                                                 }
                                             }
@@ -498,12 +534,19 @@ fun VaultScreen(
                                     Button(
                                         enabled = cipherInput.isNotBlank(),
                                         onClick = {
+                                            val norm = cipherInput.trim()
+                                            if (norm == lastDecryptedCipher && decryptedResult != null) {
+                                                decryptError = null
+                                                return@Button
+                                            }
                                             val res = repository.decryptAuto(cipherInput, selectedContact?.id)
                                             if (res != null) {
                                                 decryptedResult = res
+                                                lastDecryptedCipher = norm
                                                 decryptError = null
                                             } else {
                                                 decryptedResult = null
+                                                lastDecryptedCipher = ""
                                                 decryptError = "رمزگشایی ناموفق بود. مطمئن شوید کل متن پیامک را کپی کرده‌اید و با فرستنده سینک هستید."
                                             }
                                         },
@@ -517,6 +560,7 @@ fun VaultScreen(
                                         OutlinedButton(
                                             onClick = {
                                                 cipherInput = ""
+                                                lastDecryptedCipher = ""
                                                 decryptedResult = null
                                                 decryptError = null
                                             },
@@ -880,6 +924,7 @@ fun VaultScreen(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -924,23 +969,28 @@ private fun PinInputDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(description, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { s ->
-                        if (s.all { it in '0'..'9' }) {
-                            value = s
-                            err = null
-                        }
-                    },
-                    label = { Text("عدد رمز (حداقل ۴ رقم)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (err != null) {
-                    Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            IncognitoKeyboardScope {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(description, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { s ->
+                            if (s.all { it in '0'..'9' }) {
+                                value = s
+                                err = null
+                            }
+                        },
+                        label = { Text("عدد رمز (حداقل ۴ رقم)") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            autoCorrectEnabled = false
+                        ),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (err != null) {
+                        Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         },

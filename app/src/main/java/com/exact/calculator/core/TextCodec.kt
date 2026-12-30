@@ -181,7 +181,10 @@ object TextCodec {
         if (cleaned.length < 4) return null
         return try {
             val normalized = cleaned.replace('+', '-').replace('/', '_').trimEnd('=')
-            Base64.getUrlDecoder().decode(normalized)
+            val decoded = Base64.getUrlDecoder().decode(normalized)
+            // Enforce canonical Base64 encoding (reject non-zero unused trailing padding bits)
+            if (encodeBase64Url(decoded) != normalized) return null
+            decoded
         } catch (_: IllegalArgumentException) {
             null
         }

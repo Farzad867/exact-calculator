@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -81,8 +82,7 @@ fun SyncContactDialog(
     var showScanner by remember { mutableStateOf(false) }
 
     fun copyToClipboard(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        copySensitiveToClipboard(context, label, text)
         statusSnack = "کپی شد"
     }
 
@@ -122,6 +122,7 @@ fun SyncContactDialog(
             onDismissRequest = onDismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
+            IncognitoKeyboardScope {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -263,7 +264,7 @@ fun SyncContactDialog(
                                             SyncKeyType.X25519_PUBLIC ->
                                                 repository.addX25519Contact(contactName, decoded.keyBytes)
                                             SyncKeyType.DIRECT_SHARED ->
-                                                repository.addDirectKeyContact(contactName, decoded.keyBytes)
+                                                repository.addDirectKeyContact(contactName, decoded.keyBytes, isCreator = false)
                                         }
                                         onContactSynced(contact)
                                     } catch (e: Exception) {
@@ -371,7 +372,8 @@ fun SyncContactDialog(
 
                             Button(
                                 onClick = {
-                                    val contact = repository.addDirectKeyContact(contactName, generatedDirectKey)
+                                    val contact = repository.addDirectKeyContact(contactName, generatedDirectKey, isCreator = true)
+                                    generatedDirectKey.fill(0)
                                     onContactSynced(contact)
                                 },
                                 modifier = Modifier.fillMaxWidth().height(50.dp)
@@ -403,7 +405,7 @@ fun SyncContactDialog(
                                     } else {
                                         val contact = when (decoded.type) {
                                             SyncKeyType.DIRECT_SHARED ->
-                                                repository.addDirectKeyContact(contactName, decoded.keyBytes)
+                                                repository.addDirectKeyContact(contactName, decoded.keyBytes, isCreator = false)
                                             SyncKeyType.X25519_PUBLIC ->
                                                 repository.addX25519Contact(contactName, decoded.keyBytes)
                                         }
@@ -430,6 +432,7 @@ fun SyncContactDialog(
                             value = passphrase,
                             onValueChange = { passphrase = it; errorText = null },
                             label = { Text("عبارت رمزی مشترک (حداقل ۸ کاراکتر)") },
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -488,6 +491,7 @@ fun SyncContactDialog(
                         textAlign = TextAlign.Center
                     )
                 }
+            }
             }
         }
     }
